@@ -1,0 +1,76 @@
+#!/bin/bash
+# 指定したセッション名で、指定した公開ディレクトリを作業ディレクトリとして Claude Code を
+# 実行する tmux セッションを作成する。
+# 既に同名セッションが存在する場合はそれにアタッチする。
+# "--" の後ろに書いた引数はそのまま claude へスルーパスする。
+# セッションは avahi (_ghost._tcp) 経由でLANに広告し、ghost ls から発見できるようにする。
+# 広告は同じtmuxセッション内の別windowでavahi-publishを実行することで
+# セッション自体のライフタイムに紐付ける（セッションが消えれば広告も自動的に消える）。
+# tmuxセッションとclaudeプロセスは読み取り専用ユーザー ghost-claude-reader として動く
+# （ghost_reader_user_setup.sh <user> <target_dir> で作成・ACL付与済みが前提）。owner自身のアタッチも同じ制限区域に
+# 入る — Ghostを介さず制限なしのClaude Codeを使いたい場合は、素の claude を直接実行する。
+set -euo pipefail
+
+BASENAME="$(basename "$0")"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+READER_USER="ghost-claude-reader"
+
+usage() {
+  {
+    echo "$BASENAME: $1"
+    echo "usage: $BASENAME <session_name> <target_dir> [-- <claude_args>...]"
+    echo "example: $BASENAME work $REPO_DIR"
+    echo "example: $BASENAME work $REPO_DIR -- --dangerously-skip-permissions"
+    echo
+    awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"
+  } >&2
+}
+
+if [ "$#" -lt 2 ]; then
+  usage "Wrong number of arguments"
+  exit 1
+fi
+
+session_name="$1"
+if [ ! -d "$2" ]; then
+  usage "Not a directory: $2"
+  exit 1
+fi
+target_dir="$(cd "$2" && pwd -P)"
+shift 2
+
+claude_args=()
+if [ "$#" -gt 0 ]; then
+  if [ "$1" != "--" ]; then
+    usage "Expected -- before claude options"
+    exit 1
+  fi
+  shift
+  claude_args=("$@")
+fi
+
+if ! id -u "$READER_USER" >/dev/null 2>&1; then
+  echo "$BASENAME: user $READER_USER does not exist" >&2
+  echo "Next: run bin/ghost_reader_user_setup.sh $READER_USER <target_dir> first." >&2
+  exit 1
+fi
+
+if ! sudo -u "$READER_USER" test -r "$target_dir" -a -x "$target_dir"; then
+  echo "$BASENAME: $READER_USER cannot read $target_dir" >&2
+  echo "Next: run bin/ghost_reader_user_setup.sh $READER_USER $target_dir first." >&2
+  exit 1
+fi
+
+if ! sudo -u "$READER_USER" tmux has-session -t "$session_name" 2>/dev/null; then
+  echo "publishing: sudo -u $READER_USER tmux new-session -d -s $session_name -c $target_dir claude ${claude_args[*]}" >&2
+  sudo -u "$READER_USER" tmux new-session -d -s "$session_name" -c "$target_dir" claude "${claude_args[@]}"
+fi
+
+if ! sudo -u "$READER_USER" tmux list-windows -t "$session_name" -F '#{window_name}' 2>/dev/null | grep -qx "ghost-advertise"; then
+  sudo -u "$READER_USER" tmux new-window -d -t "$session_name" -n ghost-advertise \
+    "avahi-publish -s '$session_name' _ghost._tcp 22"
+  echo "advertising: avahi-publish -s $session_name _ghost._tcp 22 (mDNS, tied to this session)" >&2
+fi
+
+exec sudo -u "$READER_USER" tmux attach -t "$session_name"

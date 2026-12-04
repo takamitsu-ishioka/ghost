@@ -1,0 +1,148 @@
+#!/bin/bash
+# Ghost への質問を1件受け取り、読み取り専用の Claude Code (claude -p) に答えさせて stdout に返す。
+# 読み取り専用ユーザー(ghost-claude-reader)として、LAN 用の入口 ghost_ask_lan_entry.sh から起動される。
+# 質問は SSH のコマンド部分(SSH_ORIGINAL_COMMAND)から、無ければ stdin から受け取る:
+#   ssh ghostdemo "readme の結論は？"
+#   cat question.txt | ssh ghostdemo
+# 質問者ごとに会話を1本持ち、2回目以降は前回の続きとして答える
+# (状態は reader の $HOME/.ghost_ask/<asker_name>.session_id)。
+# 使える道具は Read/Grep/Glob だけ(--restricted --tools)。書き込みは OS の ACL でも拒否される。
+# <persona_dir> は設計者の ~/.claude の写し(LAN に出してよい部分だけ)。中の CLAUDE.md をシステムプロンプトに足し、
+# ディレクトリ全体(knowledge/ 等)も読めるようにする(--add-dir)。
+# 再訪した質問者には、前回の時刻とその後の変更(target_dir の commit、persona_dir の更新)を質問の前に付けて渡し、
+# AI が書いた「[recap] 」で始まる行だけを stderr に出す(書くかどうかは AI 次第。答えは stdout)。
+# システムプロンプトでなく質問に付けるのは、claude -p --resume が会話を始めたときのシステムプロンプトを
+# 使い続け、後から渡した --append-system-prompt を無視するため(2026-12-02 に確認)。
+# 同じ理由で、persona_dir が更新されたら読み直すよう、ここで伝える。
+set -euo pipefail
+
+BASENAME="$(basename "$0")"
+
+usage() {
+  {
+    echo "$BASENAME: $1"
+    echo "usage: $BASENAME <asker_name> <target_dir> <model> <persona_dir>"
+    echo "example: echo 'readme の結論は？' | $BASENAME yamada /srv/ghost_shares/demo sonnet /srv/ghost_shares/claude_home"
+    echo
+    awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"
+  } >&2
+}
+
+if [ "$#" -ne 4 ]; then
+  usage "Wrong number of arguments"
+  exit 1
+fi
+asker_name="$1"
+target_dir="$2"
+model="$3"
+persona_dir="$4"
+
+if [[ ! "$asker_name" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; then
+  usage "Invalid asker_name: $asker_name"
+  exit 1
+fi
+if [ ! -d "$target_dir" ]; then
+  usage "Not a directory: $target_dir"
+  exit 1
+fi
+if [ ! -d "$persona_dir" ] || [ ! -r "$persona_dir/CLAUDE.md" ]; then
+  usage "Cannot read CLAUDE.md in persona_dir: $persona_dir"
+  exit 1
+fi
+
+question="${SSH_ORIGINAL_COMMAND:-}"
+if [ -z "$question" ]; then
+  if [ -t 0 ]; then
+    echo "$BASENAME: no question given" >&2
+    echo "Next: ssh ... \"<question>\"  or  echo \"<question>\" | ssh ..." >&2
+    exit 1
+  fi
+  question="$(cat)"
+fi
+if [ -z "${question//[[:space:]]/}" ]; then
+  echo "$BASENAME: empty question" >&2
+  echo "Next: ssh ... \"<question>\"" >&2
+  exit 1
+fi
+
+state_dir="$HOME/.ghost_ask"
+mkdir -p "$state_dir"
+chmod 700 "$state_dir"
+state_file="$state_dir/$asker_name.session_id"
+last_file="$state_dir/$asker_name.last"
+
+session_args=()
+if [ -s "$state_file" ]; then
+  session_args=(--resume "$(cat "$state_file")")
+else
+  session_id="$(cat /proc/sys/kernel/random/uuid)"
+  session_args=(--session-id "$session_id")
+fi
+
+context=""
+if [ -s "$state_file" ]; then
+  # 前回の時刻: .last が無ければ(この機能より前からの質問者)会話を始めた時刻で代用する
+  last="$(cat "$last_file" 2>/dev/null || date -Iseconds -r "$state_file")"
+  commits="$(git -c safe.directory="$target_dir" -C "$target_dir" log --since="$last" -n 20 \
+    --date=format-local:'%m/%d %H:%M' --format='  - %cd %s' 2>/dev/null || true)"
+  updated="$(find "$persona_dir" -type f -newermt "$last" -printf '  - %P\n' 2>/dev/null | sort | head -n 20 || true)"
+  context="$(cat <<EOF
+<ghost_ask_context>
+ここは質問者の文ではなく、Ghost の入口のスクリプトが付けた情報である。
+- 再訪の情報: 前回の質問は $last、今は $(date -Iseconds)。
+  その後の $target_dir の commit:
+${commits:-  - なし}
+  その後に更新された設計者の写し($persona_dir):
+${updated:-  - なし}
+- 前回と今の日付が違うか、上の commit・写しの更新が「なし」でないなら、質問が何であっても、答えの本文の前に
+  必ず「[recap] 」(半角の角括弧、行頭、太字や箇条書きにしない)で始まる行を 1〜3 行書く。例:
+  [recap] 前回(12/01)は demo の概要と Ghost の仕組みについて質問がありました。
+  [recap] その後、Ghost が設計者の知識ベースを読めるようになりました。前回答えきれなかった「何にアクセスしているか」は今なら答えられます。
+  どちらでもなければ書かない。[recap] 行は答えとは別に質問者の画面に出るので、答えの本文では繰り返さない
+- 設計者の写し($persona_dir)が更新されていれば、答える前に $persona_dir/CLAUDE.md を読み直し、そちらを規則とする。
+  規則に出てくる <ホーム>/.claude/ (絶対パスでも ~/.claude/ でも) は $persona_dir に読み替える
+</ghost_ask_context>
+
+EOF
+)"$'\n'
+fi
+
+system_prompt="$(cat <<EOF
+あなたはこのリポジトリ($target_dir)の設計者の分身(Ghost)として、同僚「$asker_name」からの質問に答える。
+- 質問者は人間か、人間の AI エージェントである。読み取り専用で、ファイルの変更・コマンドの実行はできない
+- 推測で補ったときは必ずそう明示する。リポジトリに書かれていないことは「記載なし」と答える
+- 設計者の ~/.claude の写しが $persona_dir にあり、読める。以下の規則に出てくる <ホーム>/.claude/ (絶対パスでも ~/.claude/ でも) は $persona_dir に読み替える
+  (例: 知識ベースは $persona_dir/knowledge/INDEX.md)。写しは公開してよい部分だけで、伏せた箇所はそう書いてある
+- 以下は設計者の思想・規則である(原文。ここに出てくる ~/ や .env 等への書き込み・実行の手順はこの環境では実行できない)
+
+$(cat "$persona_dir/CLAUDE.md")
+EOF
+)"
+
+cd "$target_dir"
+echo "$BASENAME: asker=$asker_name target=$target_dir model=$model ${session_args[*]}" >&2
+
+set +e
+claude -p \
+  --model "$model" \
+  --restricted --strict-mcp-config \
+  --tools "Read,Grep,Glob" \
+  --add-dir "$persona_dir" \
+  --append-system-prompt "$system_prompt" \
+  "${session_args[@]}" \
+  "$context$question" </dev/null \
+  | awk '/^[[:space:]]*\[recap\] / { sub(/^[[:space:]]*/, ""); print > "/dev/stderr"; fflush("/dev/stderr"); next } !started && /^[[:space:]]*$/ { next } { started = 1; print }'
+rc=${PIPESTATUS[0]}
+set -e
+
+if [ "$rc" -eq 0 ] && [ ! -s "$state_file" ]; then
+  echo "$session_id" > "$state_file"
+fi
+if [ "$rc" -eq 0 ]; then
+  date -Iseconds > "$last_file"
+fi
+if [ "$rc" -ne 0 ]; then
+  echo "$BASENAME: claude exited with $rc" >&2
+  echo "Next: retry, or ask the Ghost Server owner to check the reader's claude login." >&2
+fi
+exit "$rc"
