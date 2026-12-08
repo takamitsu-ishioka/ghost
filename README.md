@@ -8,6 +8,15 @@ English | [日本語](./README.ja.md)
 
 Ghost is a concept-and-implementation repository for treating people, AI, knowledge, and work sessions as addressable "agents" on a LAN. See [`docs/idea.md`](./docs/idea.md) for the full story of how the idea developed.
 
+## Ghost's place in civilization
+
+A Ghost is a layer that **wraps** any information-processing subject: a human being, an organization, or a machine.
+
+- **External function** — enables communication in natural language
+- **Internal function** — reduces the amount of computation the subject must perform
+
+See [Ghost's Place in Civilization](./docs/civilization.md) for diagrams.
+
 ## What is this system for?
 
 The Claude Code UI is, at its core, "a program that keeps receiving key events from stdin and emitting terminal control strings (ANSI/VT escapes) to stdout." Starting from that fact, the idea develops as follows:
