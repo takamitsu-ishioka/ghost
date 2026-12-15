@@ -1,5 +1,7 @@
 [English](./README.md) | 日本語
 
+解説（JibunDev の系の地図）: [https://takamitsu-ishioka.github.io/systems/ghost.html](https://takamitsu-ishioka.github.io/systems/ghost.html)  
+
 <img width="1732" height="908" alt="0_prologue_title_ja" src="https://github.com/user-attachments/assets/5e7ad5c1-5932-4616-8b9f-9a7a49fc981c" />
 
 [Ghost - 同期通信からの解放](https://note.com/kisaburo_y/n/n6da82043db42)
