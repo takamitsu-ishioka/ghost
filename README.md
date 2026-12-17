@@ -17,6 +17,8 @@ A Ghost is a layer that **wraps** any information-processing subject: a human be
 - **External function** — enables communication in natural language
 - **Internal function** — reduces the amount of computation the subject must perform
 
+Here, "external" and "internal" are seen from the subject that Ghost wraps. Within JibunDev, Ghost is the **internal-facing system**: it talks directly with internal information-processing subjects (users who can log in and write). External counterparts are handled by PLATON, the external-facing system. This is the target design; the current LAN entry does not require a login.
+
 See [Ghost's Place in Civilization](./docs/civilization.md) for diagrams.
 
 ## What is this system for?
