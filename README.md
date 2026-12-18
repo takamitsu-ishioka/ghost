@@ -124,7 +124,8 @@ Run `ghost` with no arguments to see the available subcommands.
 - No key and no password. On the LAN port, whatever is sent only starts `ghost_ask_lan_entry.sh` (sshd `ForceCommand`), so it never yields a shell.
 - Askers name themselves with `SetEnv GHOST_ASKER=<name>` in `~/.ssh/config`. **The name is self-declared**: anyone who can reach the LAN can claim any name. Use it only when the content may be published inside the LAN.
 - The entry point has an expiry date (`<expires>`); after it, questions are refused. Even if you forget to close it, it closes the day after.
-- Each asker has one conversation; later questions continue from the previous one.
+- Each question from outside starts a new conversation. Names are self-declared, so continuing a conversation would let anyone claim a name and extract what was said under it. To follow up, include the earlier question and answer.
+- Someone logged in to the Ghost Server can ask directly with `echo "question" | bin/ghost_ask.sh "$(id -un)" <target_dir> <model> <persona_dir>`. This keeps one conversation, and later questions continue from the previous one.
 - To answer as the designer's alter ego, the `CLAUDE.md` in a copy of the designer's `~/.claude` (`<persona_dir>`, holding only what may be shown on the LAN) is appended to the system prompt, and the whole copy (`knowledge/` etc.) is made readable.
 
 ```bash

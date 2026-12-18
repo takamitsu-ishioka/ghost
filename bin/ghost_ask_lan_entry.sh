@@ -1,8 +1,11 @@
 #!/bin/bash
 # LAN 用ポートの sshd(ForceCommand)から起動される ghost ask の入口。鍵もパスワードも使わない。
 # 質問者の名前は自己申告で、クライアントが ~/.ssh/config の SetEnv GHOST_ASKER=<name> で送る
-# (sshd 側は AcceptEnv GHOST_ASKER)。名前を検査してから ghost_ask.sh に渡すだけで、
-# 質問の受け取り・会話の継続・記録は ghost_ask.sh が行う。
+# (sshd 側は AcceptEnv GHOST_ASKER)。名前と期限を検査し、SSH で届いた質問を stdin に直して ghost_ask.sh に渡す。
+# 質問は SSH のコマンド部分(SSH_ORIGINAL_COMMAND)から、無ければ stdin から受け取る:
+#   ssh ghostdemo "readme の結論は？"
+#   cat question.txt | ssh ghostdemo
+# ここを通る質問はすべて外部からの質問なので、名前に「ext-」を付けて渡す(1回ごとに新しい会話になる)。
 # 名前は本人確認ではない: LAN に入れる人なら誰でも、どの名前でも名乗れる(設計上の前提)。
 # <expires>(YYYY-MM-DD)を過ぎると質問を受け付けない。入口を「必要な間だけ」開けておくための
 # 期限で、消し忘れても期限の翌日には閉じる。延ばすときは ghost_ask_lan_sshd_setup.sh を再実行する。
@@ -44,4 +47,7 @@ if [[ ! "$asker_name" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; then
   exit 1
 fi
 
-exec "$SCRIPT_DIR/ghost_ask.sh" "$asker_name" "$1" "$2" "$3"
+if [ -n "${SSH_ORIGINAL_COMMAND:-}" ]; then
+  exec "$SCRIPT_DIR/ghost_ask.sh" "ext-$asker_name" "$1" "$2" "$3" <<<"$SSH_ORIGINAL_COMMAND"
+fi
+exec "$SCRIPT_DIR/ghost_ask.sh" "ext-$asker_name" "$1" "$2" "$3"

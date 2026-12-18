@@ -1,15 +1,15 @@
 #!/bin/bash
 # Ghost への質問を1件受け取り、読み取り専用の Claude Code (claude -p) に答えさせて stdout に返す。
-# 読み取り専用ユーザー(ghost-claude-reader)として、LAN 用の入口 ghost_ask_lan_entry.sh から起動される。
-# 質問は SSH のコマンド部分(SSH_ORIGINAL_COMMAND)から、無ければ stdin から受け取る:
-#   ssh ghostdemo "readme の結論は？"
-#   cat question.txt | ssh ghostdemo
-# 質問者ごとに会話を1本持ち、2回目以降は前回の続きとして答える
-# (状態は reader の $HOME/.ghost_ask/<asker_name>.session_id)。
+# 質問は stdin から受け取る。どこから届いたか(SSH など)は、呼び出す側だけが知っている。
+# <asker_name> で内部と外部を分ける:
+#   内部 = 起動したログインユーザーの名前(id -un)。自己申告は受け付けない。会話を1本持ち、2回目以降は
+#          前回の続きとして答える(状態は $HOME/.ghost_ask/<asker_name>.session_id)
+#   外部 = 「ext-」で始まる名前。PLATON の platon_unix_filter.sh などの、外に向いた入口が付ける。名前は自己申告で
+#          本人を確かめられないので、1回ごとに新しい会話にし、会話も状態も保存しない
 # 使える道具は Read/Grep/Glob だけ(--restricted --tools)。書き込みは OS の ACL でも拒否される。
 # <persona_dir> は設計者の ~/.claude の写し(LAN に出してよい部分だけ)。中の CLAUDE.md をシステムプロンプトに足し、
 # ディレクトリ全体(knowledge/ 等)も読めるようにする(--add-dir)。
-# 再訪した質問者には、前回の時刻とその後の変更(target_dir の commit、persona_dir の更新)を質問の前に付けて渡し、
+# 再訪した内部の質問者には、前回の時刻とその後の変更(target_dir の commit、persona_dir の更新)を質問の前に付けて渡し、
 # AI が書いた「[recap] 」で始まる行だけを stderr に出す(書くかどうかは AI 次第。答えは stdout)。
 # システムプロンプトでなく質問に付けるのは、claude -p --resume が会話を始めたときのシステムプロンプトを
 # 使い続け、後から渡した --append-system-prompt を無視するため(2026-12-02 に確認)。
@@ -22,7 +22,7 @@ usage() {
   {
     echo "$BASENAME: $1"
     echo "usage: $BASENAME <asker_name> <target_dir> <model> <persona_dir>"
-    echo "example: echo 'readme の結論は？' | $BASENAME yamada /srv/ghost_shares/demo sonnet /srv/ghost_shares/claude_home"
+    echo "example: echo 'readme の結論は？' | $BASENAME \"\$(id -un)\" /srv/ghost_shares/demo sonnet /srv/ghost_shares/claude_home"
     echo
     awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"
   } >&2
@@ -37,8 +37,12 @@ target_dir="$2"
 model="$3"
 persona_dir="$4"
 
-if [[ ! "$asker_name" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; then
-  usage "Invalid asker_name: $asker_name"
+if [[ "$asker_name" =~ ^ext-[a-z][a-z0-9-]{0,31}$ ]]; then
+  external=1
+elif [[ "$asker_name" == "$(id -un)" && "$asker_name" =~ ^[A-Za-z_][A-Za-z0-9._-]*$ && "$asker_name" != ext-* ]]; then
+  external=0
+else
+  usage "Invalid asker_name (your login name, or ext-<name> for an outside asker): $asker_name"
   exit 1
 fi
 if [ ! -d "$target_dir" ]; then
@@ -50,37 +54,39 @@ if [ ! -d "$persona_dir" ] || [ ! -r "$persona_dir/CLAUDE.md" ]; then
   exit 1
 fi
 
-question="${SSH_ORIGINAL_COMMAND:-}"
-if [ -z "$question" ]; then
-  if [ -t 0 ]; then
-    echo "$BASENAME: no question given" >&2
-    echo "Next: ssh ... \"<question>\"  or  echo \"<question>\" | ssh ..." >&2
-    exit 1
-  fi
-  question="$(cat)"
+if [ -t 0 ]; then
+  echo "$BASENAME: no question given" >&2
+  echo "Next: echo \"<question>\" | $BASENAME ..." >&2
+  exit 1
 fi
+question="$(cat)"
 if [ -z "${question//[[:space:]]/}" ]; then
   echo "$BASENAME: empty question" >&2
-  echo "Next: ssh ... \"<question>\"" >&2
+  echo "Next: echo \"<question>\" | $BASENAME ..." >&2
   exit 1
 fi
 
-state_dir="$HOME/.ghost_ask"
-mkdir -p "$state_dir"
-chmod 700 "$state_dir"
-state_file="$state_dir/$asker_name.session_id"
-last_file="$state_dir/$asker_name.last"
-
 session_args=()
-if [ -s "$state_file" ]; then
-  session_args=(--resume "$(cat "$state_file")")
+if [ "$external" -eq 1 ]; then
+  session_args=(--no-session-persistence)
+  asker="外部の質問者「${asker_name#ext-}」(名前は自己申告。本人とは確かめられていない)"
 else
-  session_id="$(cat /proc/sys/kernel/random/uuid)"
-  session_args=(--session-id "$session_id")
+  asker="内部の同僚「$asker_name」"
+  state_dir="$HOME/.ghost_ask"
+  mkdir -p "$state_dir"
+  chmod 700 "$state_dir"
+  state_file="$state_dir/$asker_name.session_id"
+  last_file="$state_dir/$asker_name.last"
+  if [ -s "$state_file" ]; then
+    session_args=(--resume "$(cat "$state_file")")
+  else
+    session_id="$(cat /proc/sys/kernel/random/uuid)"
+    session_args=(--session-id "$session_id")
+  fi
 fi
 
 context=""
-if [ -s "$state_file" ]; then
+if [ "$external" -eq 0 ] && [ -s "$state_file" ]; then
   # 前回の時刻: .last が無ければ(この機能より前からの質問者)会話を始めた時刻で代用する
   last="$(cat "$last_file" 2>/dev/null || date -Iseconds -r "$state_file")"
   commits="$(git -c safe.directory="$target_dir" -C "$target_dir" log --since="$last" -n 20 \
@@ -108,7 +114,7 @@ EOF
 fi
 
 system_prompt="$(cat <<EOF
-あなたはこのリポジトリ($target_dir)の設計者の分身(Ghost)として、同僚「$asker_name」からの質問に答える。
+あなたはこのリポジトリ($target_dir)の設計者の分身(Ghost)として、${asker}からの質問に答える。
 - 質問者は人間か、人間の AI エージェントである。読み取り専用で、ファイルの変更・コマンドの実行はできない
 - 推測で補ったときは必ずそう明示する。リポジトリに書かれていないことは「記載なし」と答える
 - 設計者の ~/.claude の写しが $persona_dir にあり、読める。以下の規則に出てくる <ホーム>/.claude/ (絶対パスでも ~/.claude/ でも) は $persona_dir に読み替える
@@ -135,10 +141,8 @@ claude -p \
 rc=${PIPESTATUS[0]}
 set -e
 
-if [ "$rc" -eq 0 ] && [ ! -s "$state_file" ]; then
-  echo "$session_id" > "$state_file"
-fi
-if [ "$rc" -eq 0 ]; then
+if [ "$rc" -eq 0 ] && [ "$external" -eq 0 ]; then
+  [ -s "$state_file" ] || echo "$session_id" > "$state_file"
   date -Iseconds > "$last_file"
 fi
 if [ "$rc" -ne 0 ]; then
