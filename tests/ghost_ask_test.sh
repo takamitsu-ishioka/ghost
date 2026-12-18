@@ -1,5 +1,5 @@
 #!/bin/bash
-# ghost_ask.sh と ghost_ask_lan_entry.sh を、偽の claude で試験する(通信も LLM も使わない)。引数なし。
+# ghost_ask.sh を、偽の claude で試験する(LAN の入口の試験は PLATON にある)(通信も LLM も使わない)。引数なし。
 # 確かめること: 外部の質問は会話を続けず何も残さない。内部の質問は続く。内部の名前は自己申告できない。質問の文が変わらない。
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -18,7 +18,6 @@ unset SSH_ORIGINAL_COMMAND GHOST_ASKER
 me="$(id -un)"; fails=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 ask() { "$ROOT/bin/ghost_ask.sh" "$1" "$T/target" sonnet "$T/persona" 2>/dev/null; }
-entry() { "$ROOT/bin/ghost_ask_lan_entry.sh" "$T/target" sonnet "$T/persona" "$1" 2>/dev/null; }
 
 q=$'1 行目\n  $(id) `id` "\x27\\'
 ok "external: answer on stdout" '[ "$(printf %s "$q" | ask ext-yamada)" = answer ]'
@@ -34,8 +33,4 @@ ok "malformed external names are refused" '! echo q | ask "ext-" >/dev/null && !
 ok "empty question is refused" '! printf " \n" | ask ext-yamada >/dev/null'
 ok "failure of claude is returned" '! echo q | FAKE_RC=3 ask ext-yamada >/dev/null'
 ok "ssh command is not read by ghost_ask" 'echo from-stdin | SSH_ORIGINAL_COMMAND=from-ssh ask ext-yamada >/dev/null && [ "$(cat "$T/log.question")" = from-stdin ]'
-export GHOST_ASKER=yamada
-ok "entry: ssh command becomes the question" 'SSH_ORIGINAL_COMMAND="$q" entry 2999-12-31 >/dev/null </dev/null && [ "$(cat "$T/log.question")" = "$q" ]'
-ok "entry: stdin works, caller is external" 'echo piped | entry 2999-12-31 >/dev/null && [ "$(cat "$T/log.question")" = piped ] && grep -q "外部の質問者「yamada」" "$T/log"'
-ok "entry: refused after expiry" '! echo q | entry 2000-01-01 >/dev/null'
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

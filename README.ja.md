@@ -120,47 +120,26 @@ $ ghost join dev-yamada.local work
 
 ## 質問だけする（ghost ask）
 
-`ghost join` は画面（PTY）ごと共有しますが、`ghost ask` は「質問を1つ送ると答えが1つ返る」だけの入口です。人間がターミナルから使えるのはもちろん、**質問者自身の AI エージェントから**も同じコマンドで Ghost に聞けます（AI が AI に聞く）。
+`ghost join` は画面（PTY）ごと共有しますが、`ghost ask`（`bin/ghost_ask.sh`）は「質問を1つ送ると答えが1つ返る」だけの部品です。人間がターミナルから使えるのはもちろん、**質問者自身の AI エージェントから**も同じように聞けます（AI が AI に聞く）。
 
 - 答えるのは読み取り専用ユーザー `ghost-claude-reader` の `claude -p` です。道具は Read/Grep/Glob だけで（`--restricted --tools`）、書き込みは OS の ACL でも拒否されます。
-- 鍵もパスワードも使いません。LAN 用ポートでは何を送っても `ghost_ask_lan_entry.sh` が起動するだけで（sshd の `ForceCommand`）、シェルは得られません。
-- 質問者は `~/.ssh/config` の `SetEnv GHOST_ASKER=<名前>` で名乗ります。**名前は自己申告**で、LAN に入れる人なら誰でも、どの名前でも名乗れます。公開物を LAN 内に公開してよい場合だけ使ってください。
-- 入口には期限（`<expires>`）があり、過ぎると質問を受け付けません。消し忘れても期限の翌日には閉じます。
-- 外からの質問は、1回ごとに新しい会話になります。名前が自己申告なので、続きにすると、他人の名前を名乗って会話の中身を聞き出せるからです。続きを聞くときは、前の問答を質問に含めます。
-- Ghost Server に login している人は、`echo "質問" | bin/ghost_ask.sh "$(id -un)" <target_dir> <model> <persona_dir>` で直接聞けます。こちらは会話を1本持ち、2回目以降は前回の続きとして答えます。
-- 分身として答えるために、設計者の `~/.claude` の写し（`<persona_dir>`。LAN に出してよい部分だけ）の `CLAUDE.md` をシステムプロンプトに足し、写し全体（`knowledge/` 等）を読めるようにします。
+- 質問は stdin で受け取ります。どこから届いたか（SSH など）は、呼び出す側だけが知っています。
+- **内部**（Ghost Server に login している人）は、`echo "質問" | bin/ghost_ask.sh "$(id -un)" <target_dir> <model> <persona_dir>` で直接聞けます。名前は login の名前だけで、会話を1本持ち、2回目以降は前回の続きとして答えます。
+- **外部**（LAN の同僚など）は、[PLATON](https://github.com/takamitsu-ishioka/platon) の入口（`lan/` と `scripts/platon_unix_filter.sh`）を通って聞きます。LAN 用ポート・SSH の設定・質問者に配る一式も、PLATON にあります（2026-12-18 に、このリポジトリから移しました）。外からの質問は名前が自己申告なので、1回ごとに新しい会話になり、何も保存しません。
+- 分身として答えるために、設計者の `~/.claude` の写し（`<persona_dir>`。外に出してよい部分だけ）の `CLAUDE.md` をシステムプロンプトに足し、写し全体（`knowledge/` 等）を読めるようにします。
 
 ```bash
-# Ghost Server で（1回だけ）: 公開物を $HOME の外に置き、LAN 用ポートを期限付きで開ける
+# Ghost Server で（1回だけ）: 公開物を $HOME の外に置き、reader が読めるようにする
 $ git clone <repo> /srv/ghost_shares/<name>
 $ bin/ghost_reader_user_setup.sh ghost-claude-reader /srv/ghost_shares/<name>
 # 設計者の ~/.claude の写しを作る(伏せ字表は git の外に置き、--dry-run で新しく出る文を読んでから書く)
 $ mkdir /srv/ghost_shares/claude_home && bin/ghost_reader_user_setup.sh ghost-claude-reader /srv/ghost_shares/claude_home
 $ bin/ghost_persona_sync.sh ~/.claude ~/.claude/_<name>_redactions.tsv /srv/ghost_shares/claude_home --dry-run
 $ bin/ghost_persona_sync.sh ~/.claude ~/.claude/_<name>_redactions.tsv /srv/ghost_shares/claude_home --confirm
-$ /srv/ghost_shares/ghost/bin/ghost_ask_lan_sshd_setup.sh 2222 /srv/ghost_shares/<name> sonnet /srv/ghost_shares/claude_home 2026-12-31 --dry-run
-$ /srv/ghost_shares/ghost/bin/ghost_ask_lan_sshd_setup.sh 2222 /srv/ghost_shares/<name> sonnet /srv/ghost_shares/claude_home 2026-12-31
-# WSL2(NAT) なら、出力を管理者 PowerShell に貼る(WSL 再起動のたびに貼り直す)
-$ bin/ghost_ask_lan_portproxy_print.sh 2222
-
-# 質問者（Windows）: コマンド1つで ~/.ssh/config への追記と試しの質問まで
-PS> powershell -ExecutionPolicy Bypass -File client\windows\ghost_ask_client_setup.ps1 ghost-yamada 192.168.1.10 2222 yamada
-
-# 質問者: 以後はこれだけ(AI エージェントからも同じ)
-PS> ssh ghost-yamada "readme の結論を3行で"
+# LAN に開けるときは、PLATON の lan/bin/platon_lan_sshd_setup.sh（PLATON の README を参照）
 ```
 
-`ghost_ask_lan_entry.sh` と `ghost_ask.sh` は reader から実行できる場所（例: `/srv/ghost_shares/ghost/bin/`）に置く必要があります。そのため `ghost_ask_lan_sshd_setup.sh` もそこにあるコピーから実行します。owner の `$HOME` の下は reader から見えません。
-
-### 社員に配る一式を作る（ghost ask kit）
-
-質問する人に配る zip（準備用・質問用スクリプトと readme、Windows と Linux/Mac）と、それを添付する案内文を、雛形 `client/kit/` と案件ごとの設定 JSON から作ります。雛形には固有名詞を入れず、別名・接続先・担当者・題材・質問の例などは設定 JSON にだけ書きます（書式は `client/kit/params.example.json`、英語版は `params.example.en.json`）。readme と案内文は日本語と英語があり、設定の `lang`（`ja` か `en`）で選びます。社内 IP などを含む設定 JSON は、この repo ではなく案件側の非公開の場所に置いてください。
-
-```bash
-$ bin/ghost_ask_kit_build.sh <params.json> <output_dir> --dry-run
-$ bin/ghost_ask_kit_build.sh <params.json> <output_dir>
-# → <output_dir>/<alias>.zip と <output_dir>/<alias>_announcement.md
-```
+`ghost_ask.sh` は reader から実行できる場所（例: `/srv/ghost_shares/ghost/bin/`）に置く必要があります。owner の `$HOME` の下は reader から見えません。試験は `tests/ghost_ask_test.sh`（偽の claude を使い、通信も LLM も使いません）。
 
 ## 懸案事項（優先度順）
 
@@ -176,4 +155,4 @@ $ bin/ghost_ask_kit_build.sh <params.json> <output_dir>
 
 ## 現在の状態
 
-`ghost initialize`、`ghost trust`、`ghost publish`、`ghost join`、`ghost ls`（セットアップ、tmux + SSHによるPTY共有の土台、mDNSによるLAN内発見）は実装済みです。`ghost ask`（LAN からの質問専用の入口）も実装済みで、WSL2 上の Ghost Server に対し、同じマシンの Windows 側から LAN IP 経由で動作を確認しています（別マシンからは未確認）。設計の議論は `docs/idea.ja.md` / `docs/idea.md` を参照してください。
+`ghost initialize`、`ghost trust`、`ghost publish`、`ghost join`、`ghost ls`（セットアップ、tmux + SSHによるPTY共有の土台、mDNSによるLAN内発見）は実装済みです。`ghost ask`（LAN からの質問専用の入口）も実装済みで、WSL2 上の Ghost Server に対し、同じマシンの Windows 側から LAN IP 経由で動作を確認しています（別マシンからは未確認）。2026-12-18 に、LAN の入口を PLATON に移し、内部と外部の質問者を分けました（偽の claude と、本物への 1 問で確認。LAN の道はその後まだ確かめていません）。設計の議論は `docs/idea.ja.md` / `docs/idea.md` を参照してください。

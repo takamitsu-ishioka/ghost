@@ -118,47 +118,26 @@ Run `ghost` with no arguments to see the available subcommands.
 
 ## Just ask (ghost ask)
 
-`ghost join` shares the whole screen (PTY); `ghost ask` is an entry point where you send one question and get one answer back. Humans can use it from a terminal, and **the asker's own AI agent** can ask the Ghost with the very same command (AI interviews AI).
+`ghost join` shares the whole screen (PTY); `ghost ask` (`bin/ghost_ask.sh`) is a part where you send one question and get one answer back. Humans can use it from a terminal, and **the asker's own AI agent** can ask the same way (AI interviews AI).
 
 - The answer comes from `claude -p` running as the read-only user `ghost-claude-reader`. Its only tools are Read/Grep/Glob (`--restricted --tools`), and writes are also refused by OS ACLs.
-- No key and no password. On the LAN port, whatever is sent only starts `ghost_ask_lan_entry.sh` (sshd `ForceCommand`), so it never yields a shell.
-- Askers name themselves with `SetEnv GHOST_ASKER=<name>` in `~/.ssh/config`. **The name is self-declared**: anyone who can reach the LAN can claim any name. Use it only when the content may be published inside the LAN.
-- The entry point has an expiry date (`<expires>`); after it, questions are refused. Even if you forget to close it, it closes the day after.
-- Each question from outside starts a new conversation. Names are self-declared, so continuing a conversation would let anyone claim a name and extract what was said under it. To follow up, include the earlier question and answer.
-- Someone logged in to the Ghost Server can ask directly with `echo "question" | bin/ghost_ask.sh "$(id -un)" <target_dir> <model> <persona_dir>`. This keeps one conversation, and later questions continue from the previous one.
-- To answer as the designer's alter ego, the `CLAUDE.md` in a copy of the designer's `~/.claude` (`<persona_dir>`, holding only what may be shown on the LAN) is appended to the system prompt, and the whole copy (`knowledge/` etc.) is made readable.
+- The question comes in on stdin. Only the caller knows where it came from (SSH and so on).
+- **Inside** (someone logged in to the Ghost Server) asks directly with `echo "question" | bin/ghost_ask.sh "$(id -un)" <target_dir> <model> <persona_dir>`. The name must be the login name; this keeps one conversation, and later questions continue from the previous one.
+- **Outside** (colleagues on the LAN and so on) asks through the entrance of [PLATON](https://github.com/takamitsu-ishioka/platon) (`lan/` and `scripts/platon_unix_filter.sh`). The LAN port, the SSH settings and the kit for askers are in PLATON too (moved from this repository on 2026-12-18). Names from outside are self-declared, so each question starts a new conversation and nothing is saved.
+- To answer as the alter ego, the `CLAUDE.md` of a copy of the designer's `~/.claude` (`<persona_dir>`, only the parts that may go outside) is added to the system prompt, and the whole copy (`knowledge/` etc.) is readable.
 
 ```bash
-# on the Ghost Server (once): put the content outside $HOME and open a LAN port with an expiry date
+# On the Ghost Server (once): put the content outside $HOME and make it readable by the reader
 $ git clone <repo> /srv/ghost_shares/<name>
 $ bin/ghost_reader_user_setup.sh ghost-claude-reader /srv/ghost_shares/<name>
-# make a copy of the designer's ~/.claude (keep the redactions file outside git; read the new text with --dry-run before writing)
+# Make the copy of the designer's ~/.claude (keep the redaction table outside git; read the new lines with --dry-run first)
 $ mkdir /srv/ghost_shares/claude_home && bin/ghost_reader_user_setup.sh ghost-claude-reader /srv/ghost_shares/claude_home
 $ bin/ghost_persona_sync.sh ~/.claude ~/.claude/_<name>_redactions.tsv /srv/ghost_shares/claude_home --dry-run
 $ bin/ghost_persona_sync.sh ~/.claude ~/.claude/_<name>_redactions.tsv /srv/ghost_shares/claude_home --confirm
-$ /srv/ghost_shares/ghost/bin/ghost_ask_lan_sshd_setup.sh 2222 /srv/ghost_shares/<name> sonnet /srv/ghost_shares/claude_home 2026-12-31 --dry-run
-$ /srv/ghost_shares/ghost/bin/ghost_ask_lan_sshd_setup.sh 2222 /srv/ghost_shares/<name> sonnet /srv/ghost_shares/claude_home 2026-12-31
-# on WSL2 (NAT), paste the output into an administrator PowerShell (again after every WSL restart)
-$ bin/ghost_ask_lan_portproxy_print.sh 2222
-
-# the asker (Windows): one command appends to ~/.ssh/config and asks a test question
-PS> powershell -ExecutionPolicy Bypass -File client\windows\ghost_ask_client_setup.ps1 ghost-yamada 192.168.1.10 2222 yamada
-
-# the asker: from now on, just this (same from an AI agent)
-PS> ssh ghost-yamada "summarize the readme's conclusion in 3 lines"
+# To open it on the LAN, use PLATON's lan/bin/platon_lan_sshd_setup.sh (see PLATON's README)
 ```
 
-`ghost_ask_lan_entry.sh` and `ghost_ask.sh` must live where the reader can execute them (e.g. `/srv/ghost_shares/ghost/bin/`); nothing under the owner's `$HOME` is visible to the reader, so run `ghost_ask_lan_sshd_setup.sh` from that copy too.
-
-### Building the kit for askers (ghost ask kit)
-
-The zip handed to askers (setup and ask scripts plus a readme, for Windows and Linux/Mac) and the announcement to attach it to are built from the templates in `client/kit/` and a per-project params JSON. The templates carry no proper nouns; the alias, server, owner, subject, example questions and so on live only in the params JSON (format: `client/kit/params.example.json`; English: `params.example.en.json`). The readme and the announcement come in Japanese and English, chosen by `lang` (`ja` or `en`) in the params. Keep a params JSON that holds internal IPs out of this repo, in a private place on the project side.
-
-```bash
-$ bin/ghost_ask_kit_build.sh <params.json> <output_dir> --dry-run
-$ bin/ghost_ask_kit_build.sh <params.json> <output_dir>
-# → <output_dir>/<alias>.zip and <output_dir>/<alias>_announcement.md
-```
+`ghost_ask.sh` must live where the reader can execute it (e.g. `/srv/ghost_shares/ghost/bin/`); nothing under the owner's `$HOME` is visible to the reader. Tests: `tests/ghost_ask_test.sh` (uses a fake claude; no network, no LLM).
 
 ## Known issues (in priority order)
 
@@ -174,4 +153,4 @@ $ bin/ghost_ask_kit_build.sh <params.json> <output_dir>
 
 ## Current status
 
-`ghost initialize`, `ghost trust`, `ghost publish`, `ghost join`, and `ghost ls` (setup, the tmux + SSH PTY-sharing primitive, and mDNS-based LAN discovery) are implemented; `ghost ask` (an ask-only entry point over the LAN) is implemented too, verified against a Ghost Server on WSL2 from the same machine's Windows side via its LAN IP (not yet from another machine) — see `docs/idea.md` / `docs/idea.ja.md` for the design discussion behind the project.
+`ghost initialize`, `ghost trust`, `ghost publish`, `ghost join`, and `ghost ls` (setup, the tmux + SSH PTY-sharing primitive, and mDNS-based LAN discovery) are implemented; `ghost ask` (an ask-only entry point over the LAN) is implemented too, verified against a Ghost Server on WSL2 from the same machine's Windows side via its LAN IP (not yet from another machine); on 2026-12-18 its LAN entrance moved to PLATON, and inside and outside askers were separated (checked with a fake claude and one real question; the LAN path has not been rechecked since) — see `docs/idea.md` / `docs/idea.ja.md` for the design discussion behind the project.
