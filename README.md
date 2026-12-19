@@ -125,7 +125,7 @@ Run `ghost` with no arguments to see the available subcommands.
 - **Inside** (someone logged in to the Ghost Server) asks directly with `echo "question" | bin/ghost_ask.sh "$(id -un)" <target_dir> <model> <persona_dir>`. The name must be the login name; this keeps one conversation, and later questions continue from the previous one.
 - **Outside** (colleagues on the LAN and so on) asks through the entrance of [PLATON](https://github.com/takamitsu-ishioka/platon) (`lan/` and `scripts/platon_unix_filter.sh`). The LAN port, the SSH settings and the kit for askers are in PLATON too (moved from this repository on 2026-12-18). Names from outside are self-declared, so each question starts a new conversation and nothing is saved.
 - To answer as the alter ego, the `CLAUDE.md` of a copy of the designer's `~/.claude` (`<persona_dir>`, only the parts that may go outside) is added to the system prompt, and the whole copy (`knowledge/` etc.) is readable.
-- If `<persona_dir>` is a copy issued by [LLint](https://github.com/takamitsu-ishioka/llint) (`llint_cache_issue.sh`), Ghost first checks that the copy is unchanged, and gives no answer if it is not. After the answer is out, LLint compares it with the constitution and prints any conflict on stderr in lines starting with `[llint] ` (a few seconds). The answer is never withdrawn. Findings from inside questions are kept in `~/.ghost_ask/cases.jsonl`; nothing from outside questions is kept. With any other copy, such as one of `~/.claude`, Ghost only says that the answer was not checked.
+- `<persona_dir>` must be a copy issued by [LLint](https://github.com/takamitsu-ishioka/llint) (`llint_cache_issue.sh`); with any other copy Ghost gives no answer. Ghost first checks that the copy is unchanged, and gives no answer if it is not. After the answer is out, LLint compares it with the constitution and prints any conflict on stderr in lines starting with `[llint] ` (a few seconds). The answer is never withdrawn. Findings from inside questions are kept in `~/.ghost_ask/cases.jsonl`; nothing from outside questions is kept. A copy of `~/.claude` cannot be used either until a human has accepted its `CLAUDE.md` line by line and LLint has issued it.
 
 ```bash
 # On the Ghost Server (once): put the content outside $HOME and make it readable by the reader
@@ -135,6 +135,7 @@ $ bin/ghost_reader_user_setup.sh ghost-claude-reader /srv/ghost_shares/<name>
 $ mkdir /srv/ghost_shares/claude_home && bin/ghost_reader_user_setup.sh ghost-claude-reader /srv/ghost_shares/claude_home
 $ bin/ghost_persona_sync.sh ~/.claude ~/.claude/_<name>_redactions.tsv /srv/ghost_shares/claude_home --dry-run
 $ bin/ghost_persona_sync.sh ~/.claude ~/.claude/_<name>_redactions.tsv /srv/ghost_shares/claude_home --confirm
+# Have a human accept the copy's CLAUDE.md line by line (llint_review.sh in llint), then issue it with llint_cache_issue.sh. Ghost gives no answer until then
 # To open it on the LAN, use PLATON's lan/bin/platon_lan_sshd_setup.sh (see PLATON's README)
 ```
 

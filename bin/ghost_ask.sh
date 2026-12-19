@@ -14,12 +14,12 @@
 # システムプロンプトでなく質問に付けるのは、claude -p --resume が会話を始めたときのシステムプロンプトを
 # 使い続け、後から渡した --append-system-prompt を無視するため(2026-12-02 に確認)。
 # 同じ理由で、persona_dir が更新されたら読み直すよう、ここで伝える。
-# <persona_dir> が LLint の発行した写し(llint リポジトリの llint_cache_issue.sh)なら、憲法は LLint を通る:
+# <persona_dir> は、LLint の発行した写し(llint リポジトリの llint_cache_issue.sh)に限る。憲法は必ず LLint を通る:
 #   答える前に、写しが発行したときのままかを確かめる。違えば答えない。
 #   答えを stdout に出した後で、LLint が答えを憲法と照らし、食い違いがあれば「[llint] 」で始まる行を stderr に出す(数秒かかる)。
 #   日々の解釈は Ghost、食い違いの決着は LLint、2 つのモデルで割れたらヒト。内部の質問で見つかった分だけ、
 #   $HOME/.ghost_ask/cases.jsonl に足す(判例の候補)。外部の問答は残さない。終了コードは答えの成否だけで決まる。
-# 発行した写しでなければ、照らしていないことを stderr に出す。
+# 発行した写しでなければ、答えない(2026-12-19 から。前は、照らしていないと知らせるだけだった)。
 set -euo pipefail
 
 BASENAME="$(basename "$0")"
@@ -60,16 +60,16 @@ if [ ! -d "$persona_dir" ] || [ ! -r "$persona_dir/CLAUDE.md" ]; then
   exit 1
 fi
 
-llint=""
-if [ -e "$persona_dir/llint_issue.json" ] || [ -L "$persona_dir/llint_bin" ]; then
-  llint="$persona_dir/llint_bin"
-  if [ ! -x "$llint/llint_cache_check.sh" ] || [ ! -x "$llint/llint_answer_check.sh" ] || ! "$llint/llint_cache_check.sh" "$persona_dir" >&2; then
-    echo "$BASENAME: the constitution copy does not pass LLint; no answer is given: $persona_dir" >&2
-    echo "Next: ask the Ghost Server owner to issue it again with llint_cache_issue.sh" >&2
-    exit 1
-  fi
-else
-  echo "$BASENAME: this persona_dir was not issued by LLint; answers are not checked against it" >&2
+llint="$persona_dir/llint_bin"
+if [ ! -e "$persona_dir/llint_issue.json" ]; then
+  echo "$BASENAME: this persona_dir was not issued by LLint; no answer is given: $persona_dir" >&2
+  echo "Next: have a human accept its CLAUDE.md line by line (llint_review.sh), then issue the copy with llint_cache_issue.sh" >&2
+  exit 1
+fi
+if [ ! -x "$llint/llint_cache_check.sh" ] || [ ! -x "$llint/llint_answer_check.sh" ] || ! "$llint/llint_cache_check.sh" "$persona_dir" >&2; then
+  echo "$BASENAME: the constitution copy does not pass LLint; no answer is given: $persona_dir" >&2
+  echo "Next: ask the Ghost Server owner to issue it again with llint_cache_issue.sh" >&2
+  exit 1
 fi
 
 if [ -t 0 ]; then
@@ -170,7 +170,7 @@ if [ "$rc" -ne 0 ]; then
   echo "$BASENAME: claude exited with $rc" >&2
   echo "Next: retry, or ask the Ghost Server owner to check the reader's claude login." >&2
 fi
-if [ "$rc" -eq 0 ] && [ -n "$llint" ]; then
+if [ "$rc" -eq 0 ]; then
   # 答えはもう出ている。照らせなくても答えは取り消さず、照らせなかったことを伝える
   check_rc=0
   found="$(QUESTION="$question" python3 -I -c 'import json, os, sys; print(json.dumps({"question": os.environ["QUESTION"], "answer": sys.stdin.read()}))' < "$answer_file" \

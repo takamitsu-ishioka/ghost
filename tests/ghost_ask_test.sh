@@ -19,6 +19,16 @@ me="$(id -un)"; fails=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 ask() { "$ROOT/bin/ghost_ask.sh" "$1" "$T/target" sonnet "$T/persona" 2>/dev/null; }
 
+# LLint の発行した写し。LLint は偽物で、ここで試すのは Ghost の側のつなぎ方だけ
+mkdir "$T/llint"; echo '{}' > "$T/persona/llint_issue.json"; ln -s "$T/llint" "$T/persona/llint_bin"
+printf '#!/bin/bash\nexit "${FAKE_CACHE:-0}"\n' > "$T/llint/llint_cache_check.sh"
+cat > "$T/llint/llint_answer_check.sh" <<'F'
+#!/bin/bash
+cat > "$FAKE_LOG.qa"; [ "${FAKE_CHECK:-0}" = 1 ] && printf '%s\n' '{"verdict": "conflict", "rule": "規則 X", "models": ["a", "b"]}' '{"verdict": "split", "rule": "規則 Y", "models": ["a"]}'
+exit "${FAKE_CHECK:-0}"
+F
+chmod +x "$T/llint/"*.sh
+
 q=$'1 行目\n  $(id) `id` "\x27\\'
 ok "external: answer on stdout" '[ "$(printf %s "$q" | ask ext-yamada)" = answer ]'
 ok "external: question unchanged" '[ "$(cat "$T/log.question")" = "$q" ]'
@@ -34,15 +44,6 @@ ok "empty question is refused" '! printf " \n" | ask ext-yamada >/dev/null'
 ok "failure of claude is returned" '! echo q | FAKE_RC=3 ask ext-yamada >/dev/null'
 ok "ssh command is not read by ghost_ask" 'echo from-stdin | SSH_ORIGINAL_COMMAND=from-ssh ask ext-yamada >/dev/null && [ "$(cat "$T/log.question")" = from-stdin ]'
 
-# LLint の発行した写し。LLint は偽物で、ここで試すのは Ghost の側のつなぎ方だけ
-mkdir "$T/llint"; echo '{}' > "$T/persona/llint_issue.json"; ln -s "$T/llint" "$T/persona/llint_bin"
-printf '#!/bin/bash\nexit "${FAKE_CACHE:-0}"\n' > "$T/llint/llint_cache_check.sh"
-cat > "$T/llint/llint_answer_check.sh" <<'F'
-#!/bin/bash
-cat > "$FAKE_LOG.qa"; [ "${FAKE_CHECK:-0}" = 1 ] && printf '%s\n' '{"verdict": "conflict", "rule": "規則 X", "models": ["a", "b"]}' '{"verdict": "split", "rule": "規則 Y", "models": ["a"]}'
-exit "${FAKE_CHECK:-0}"
-F
-chmod +x "$T/llint/"*.sh
 has() { case "$2" in *"$1"*) return 0 ;; *) return 1 ;; esac; }   # grep -q だと、書く側が途中で切られて失敗に見える
 err() { "$ROOT/bin/ghost_ask.sh" "$1" "$T/target" sonnet "$T/persona" 2>&1 >/dev/null; }
 ok "llint: a changed copy gives no answer" '! echo q | FAKE_CACHE=1 ask ext-yamada | grep -q . && ! echo q | FAKE_CACHE=1 ask ext-yamada'
@@ -53,6 +54,6 @@ ok "llint: internal cases are kept, for the owner only" 'echo q | FAKE_CHECK=1 a
 ok "llint: a failed check is said, and the answer stays" 'has "照らせませんでした" "$(echo q | FAKE_CHECK=2 err ext-yamada)" && [ "$(echo q | FAKE_CHECK=2 ask ext-yamada)" = answer ]'
 rm "$T/llint/llint_cache_check.sh"
 ok "llint: a missing LLint gives no answer" '! echo q | ask ext-yamada >/dev/null'
-rm "$T/persona/llint_issue.json" "$T/persona/llint_bin"
-ok "llint: an unissued copy is said to be unchecked" 'has "not checked" "$(echo q | err ext-yamada)"'
+rm "$T/persona/llint_issue.json" "$T/persona/llint_bin" "$T/log"
+ok "llint: an unissued copy gives no answer, and the model is not called" '! echo q | ask ext-yamada | grep -q . && ! echo q | ask "$me" >/dev/null && has "not issued by LLint" "$(echo q | err ext-yamada)" && [ ! -e "$T/log" ]'
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
