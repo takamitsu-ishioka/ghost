@@ -127,6 +127,7 @@ $ ghost join dev-yamada.local work
 - **内部**（Ghost Server に login している人）は、`echo "質問" | bin/ghost_ask.sh "$(id -un)" <target_dir> <model> <persona_dir>` で直接聞けます。名前は login の名前だけで、会話を1本持ち、2回目以降は前回の続きとして答えます。
 - **外部**（LAN の同僚など）は、[PLATON](https://github.com/takamitsu-ishioka/platon) の入口（`lan/` と `scripts/platon_unix_filter.sh`）を通って聞きます。LAN 用ポート・SSH の設定・質問者に配る一式も、PLATON にあります（2026-12-18 に、このリポジトリから移しました）。外からの質問は名前が自己申告なので、1回ごとに新しい会話になり、何も保存しません。
 - 分身として答えるために、設計者の `~/.claude` の写し（`<persona_dir>`。外に出してよい部分だけ）の `CLAUDE.md` をシステムプロンプトに足し、写し全体（`knowledge/` 等）を読めるようにします。
+- `<persona_dir>` が [LLint](https://github.com/takamitsu-ishioka/llint) の発行した写し（`llint_cache_issue.sh`）なら、答える前に写しが書き換えられていないかを確かめ、違えば答えません。答えを出した後で LLint が憲法と照らし、食い違いがあれば `[llint] ` で始まる行を stderr に出します（数秒）。答えは取り消しません。内部の質問で見つかった分は `~/.ghost_ask/cases.jsonl` に残し、外部の問答は残しません。`~/.claude` の写しなど、ほかの写しでは「照らしていない」と知らせるだけです。
 
 ```bash
 # Ghost Server で（1回だけ）: 公開物を $HOME の外に置き、reader が読めるようにする

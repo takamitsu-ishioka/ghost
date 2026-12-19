@@ -14,6 +14,12 @@
 # システムプロンプトでなく質問に付けるのは、claude -p --resume が会話を始めたときのシステムプロンプトを
 # 使い続け、後から渡した --append-system-prompt を無視するため(2026-12-02 に確認)。
 # 同じ理由で、persona_dir が更新されたら読み直すよう、ここで伝える。
+# <persona_dir> が LLint の発行した写し(llint リポジトリの llint_cache_issue.sh)なら、憲法は LLint を通る:
+#   答える前に、写しが発行したときのままかを確かめる。違えば答えない。
+#   答えを stdout に出した後で、LLint が答えを憲法と照らし、食い違いがあれば「[llint] 」で始まる行を stderr に出す(数秒かかる)。
+#   日々の解釈は Ghost、食い違いの決着は LLint、2 つのモデルで割れたらヒト。内部の質問で見つかった分だけ、
+#   $HOME/.ghost_ask/cases.jsonl に足す(判例の候補)。外部の問答は残さない。終了コードは答えの成否だけで決まる。
+# 発行した写しでなければ、照らしていないことを stderr に出す。
 set -euo pipefail
 
 BASENAME="$(basename "$0")"
@@ -52,6 +58,18 @@ fi
 if [ ! -d "$persona_dir" ] || [ ! -r "$persona_dir/CLAUDE.md" ]; then
   usage "Cannot read CLAUDE.md in persona_dir: $persona_dir"
   exit 1
+fi
+
+llint=""
+if [ -e "$persona_dir/llint_issue.json" ] || [ -L "$persona_dir/llint_bin" ]; then
+  llint="$persona_dir/llint_bin"
+  if [ ! -x "$llint/llint_cache_check.sh" ] || [ ! -x "$llint/llint_answer_check.sh" ] || ! "$llint/llint_cache_check.sh" "$persona_dir" >&2; then
+    echo "$BASENAME: the constitution copy does not pass LLint; no answer is given: $persona_dir" >&2
+    echo "Next: ask the Ghost Server owner to issue it again with llint_cache_issue.sh" >&2
+    exit 1
+  fi
+else
+  echo "$BASENAME: this persona_dir was not issued by LLint; answers are not checked against it" >&2
 fi
 
 if [ -t 0 ]; then
@@ -128,6 +146,8 @@ EOF
 cd "$target_dir"
 echo "$BASENAME: asker=$asker_name target=$target_dir model=$model ${session_args[*]}" >&2
 
+answer_file="$(mktemp)"
+trap 'rm -f "$answer_file"' EXIT
 set +e
 claude -p \
   --model "$model" \
@@ -137,7 +157,8 @@ claude -p \
   --append-system-prompt "$system_prompt" \
   "${session_args[@]}" \
   "$context$question" </dev/null \
-  | awk '/^[[:space:]]*\[recap\] / { sub(/^[[:space:]]*/, ""); print > "/dev/stderr"; fflush("/dev/stderr"); next } !started && /^[[:space:]]*$/ { next } { started = 1; print }'
+  | awk '/^[[:space:]]*\[recap\] / { sub(/^[[:space:]]*/, ""); print > "/dev/stderr"; fflush("/dev/stderr"); next } !started && /^[[:space:]]*$/ { next } { started = 1; print }' \
+  | tee "$answer_file"
 rc=${PIPESTATUS[0]}
 set -e
 
@@ -148,5 +169,28 @@ fi
 if [ "$rc" -ne 0 ]; then
   echo "$BASENAME: claude exited with $rc" >&2
   echo "Next: retry, or ask the Ghost Server owner to check the reader's claude login." >&2
+fi
+if [ "$rc" -eq 0 ] && [ -n "$llint" ]; then
+  # 答えはもう出ている。照らせなくても答えは取り消さず、照らせなかったことを伝える
+  check_rc=0
+  found="$(QUESTION="$question" python3 -I -c 'import json, os, sys; print(json.dumps({"question": os.environ["QUESTION"], "answer": sys.stdin.read()}))' < "$answer_file" \
+    | "$llint/llint_answer_check.sh" "$persona_dir")" || check_rc=$?
+  case "$check_rc" in
+    0) echo "[llint] 憲法との食い違いは見つかりませんでした。" >&2 ;;
+    1) cases=/dev/null; [ "$external" -eq 1 ] || { cases="$state_dir/cases.jsonl"; (umask 077; touch "$cases"); }
+       QUESTION="$question" FOUND="$found" python3 -I -c '
+import datetime, json, os, sys
+answer = sys.stdin.read()
+found = [json.loads(l) for l in os.environ["FOUND"].splitlines()]
+split = sum(r["verdict"] != "conflict" for r in found)
+for r in found:
+    if r["verdict"] == "conflict":
+        print("[llint] この答えは、憲法の次の行と食い違うかもしれません: " + r["rule"], file=sys.stderr)
+if split:   # 1 つのモデルだけの指摘は深読みが多い。中身は記録に回し、画面には件数だけ出す
+    print(f"[llint] ほかに、2 つのモデルで判定が割れた行が {split} 件あります" + ("（cases.jsonl に記録しました。決めるのはヒトです）。" if sys.argv[1] == "0" else "。"), file=sys.stderr)
+for r in found:
+    print(json.dumps({"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "question": os.environ["QUESTION"], "answer": answer, **r}, ensure_ascii=False))' "$external" < "$answer_file" >> "$cases" ;;
+    *) echo "[llint] この答えは、憲法と照らせませんでした。" >&2 ;;
+  esac
 fi
 exit "$rc"

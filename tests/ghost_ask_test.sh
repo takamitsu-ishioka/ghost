@@ -33,4 +33,26 @@ ok "malformed external names are refused" '! echo q | ask "ext-" >/dev/null && !
 ok "empty question is refused" '! printf " \n" | ask ext-yamada >/dev/null'
 ok "failure of claude is returned" '! echo q | FAKE_RC=3 ask ext-yamada >/dev/null'
 ok "ssh command is not read by ghost_ask" 'echo from-stdin | SSH_ORIGINAL_COMMAND=from-ssh ask ext-yamada >/dev/null && [ "$(cat "$T/log.question")" = from-stdin ]'
+
+# LLint の発行した写し。LLint は偽物で、ここで試すのは Ghost の側のつなぎ方だけ
+mkdir "$T/llint"; echo '{}' > "$T/persona/llint_issue.json"; ln -s "$T/llint" "$T/persona/llint_bin"
+printf '#!/bin/bash\nexit "${FAKE_CACHE:-0}"\n' > "$T/llint/llint_cache_check.sh"
+cat > "$T/llint/llint_answer_check.sh" <<'F'
+#!/bin/bash
+cat > "$FAKE_LOG.qa"; [ "${FAKE_CHECK:-0}" = 1 ] && printf '%s\n' '{"verdict": "conflict", "rule": "規則 X", "models": ["a", "b"]}' '{"verdict": "split", "rule": "規則 Y", "models": ["a"]}'
+exit "${FAKE_CHECK:-0}"
+F
+chmod +x "$T/llint/"*.sh
+has() { case "$2" in *"$1"*) return 0 ;; *) return 1 ;; esac; }   # grep -q だと、書く側が途中で切られて失敗に見える
+err() { "$ROOT/bin/ghost_ask.sh" "$1" "$T/target" sonnet "$T/persona" 2>&1 >/dev/null; }
+ok "llint: a changed copy gives no answer" '! echo q | FAKE_CACHE=1 ask ext-yamada | grep -q . && ! echo q | FAKE_CACHE=1 ask ext-yamada'
+ok "llint: question and answer reach the check unchanged" '[ "$(printf %s "$q" | ask ext-yamada)" = answer ] && Q="$q" python3 -c "import json,os; d=json.load(open(os.environ[\"FAKE_LOG\"]+\".qa\")); assert d==dict(question=os.environ[\"Q\"],answer=\"answer\\n\"), d"'
+ok "llint: a finding goes to stderr, the answer and exit code stay" '[ "$(echo q | FAKE_CHECK=1 ask ext-yamada)" = answer ] && e="$(echo q | FAKE_CHECK=1 err ext-yamada)" && has "食い違うかもしれません: 規則 X" "$e" && has "割れた行が 1 件" "$e" && ! has "規則 Y" "$e"'
+ok "llint: external cases are not kept" '[ ! -e "$HOME/.ghost_ask/cases.jsonl" ]'
+ok "llint: internal cases are kept, for the owner only" 'echo q | FAKE_CHECK=1 ask "$me" >/dev/null && grep -q "規則 X" "$HOME/.ghost_ask/cases.jsonl" && grep -q "規則 Y" "$HOME/.ghost_ask/cases.jsonl" && [ "$(stat -c %a "$HOME/.ghost_ask/cases.jsonl")" = 600 ]'
+ok "llint: a failed check is said, and the answer stays" 'has "照らせませんでした" "$(echo q | FAKE_CHECK=2 err ext-yamada)" && [ "$(echo q | FAKE_CHECK=2 ask ext-yamada)" = answer ]'
+rm "$T/llint/llint_cache_check.sh"
+ok "llint: a missing LLint gives no answer" '! echo q | ask ext-yamada >/dev/null'
+rm "$T/persona/llint_issue.json" "$T/persona/llint_bin"
+ok "llint: an unissued copy is said to be unchecked" 'has "not checked" "$(echo q | err ext-yamada)"'
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
