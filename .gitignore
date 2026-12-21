@@ -2,3 +2,4 @@
 /docs/_CLAUDE.en.md
 __pycache__/
 _*
+.env
