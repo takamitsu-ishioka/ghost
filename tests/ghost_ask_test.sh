@@ -44,6 +44,14 @@ ok "empty question is refused" '! printf " \n" | ask ext-yamada >/dev/null'
 ok "failure of claude is returned" '! echo q | FAKE_RC=3 ask ext-yamada >/dev/null'
 ok "ssh command is not read by ghost_ask" 'echo from-stdin | SSH_ORIGINAL_COMMAND=from-ssh ask ext-yamada >/dev/null && [ "$(cat "$T/log.question")" = from-stdin ]'
 
+ok "taught: nothing taught, nothing said" '! grep -q "教えた答え" "$T/log"'
+printf '%s\n' '{"question":"酒は","answer":"日本酒"}' '{"question":"酒は","answer":"泡盛"}' '' '{"question":"年は","answer":"秘密"}' '{"question":"年は","answer":""}' | "$ROOT/bin/ghost_taught_print.sh" > "$T/persona/taught.md"
+ok "taught: the last answer counts, a taken-back one is gone" 'grep -q 泡盛 "$T/persona/taught.md" && ! grep -qE "日本酒|秘密|年は" "$T/persona/taught.md"'
+ok "taught: a broken record is refused" '! echo "{" | "$ROOT/bin/ghost_taught_print.sh" >/dev/null 2>&1'
+ok "taught: Ghost is given it after the rules" 'echo q | ask ext-yamada >/dev/null && [ "$(grep -nx rules "$T/log" | cut -d: -f1)" -lt "$(grep -n 泡盛 "$T/log" | cut -d: -f1)" ]'
+ok "taught: an old conversation is told to read it again" 'echo q | ask "$me" >/dev/null && grep -q "taught.md も読み直す" "$T/log.question"'
+rm "$T/persona/taught.md"
+
 has() { case "$2" in *"$1"*) return 0 ;; *) return 1 ;; esac; }   # grep -q だと、書く側が途中で切られて失敗に見える
 err() { "$ROOT/bin/ghost_ask.sh" "$1" "$T/target" sonnet "$T/persona" 2>&1 >/dev/null; }
 ok "llint: a changed copy gives no answer" '! echo q | FAKE_CACHE=1 ask ext-yamada | grep -q . && ! echo q | FAKE_CACHE=1 ask ext-yamada'

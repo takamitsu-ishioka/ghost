@@ -14,6 +14,7 @@
 # システムプロンプトでなく質問に付けるのは、claude -p --resume が会話を始めたときのシステムプロンプトを
 # 使い続け、後から渡した --append-system-prompt を無視するため(2026-12-02 に確認)。
 # 同じ理由で、persona_dir が更新されたら読み直すよう、ここで伝える。
+# <persona_dir>/taught.md があれば（ghost_taught_print.sh の出力。設計者が Ghost に教えた答え）、それも規則の後に渡す。憲法と食い違えば憲法を採る。
 # <persona_dir> は、LLint の発行した写し(llint リポジトリの llint_cache_issue.sh)に限る。憲法は必ず LLint を通る:
 #   答える前に、写しが発行したときのままかを確かめる。違えば答えない。
 #   答えを stdout に出した後で、LLint が答えを憲法と照らし、食い違いがあれば「[llint] 」で始まる行を stderr に出す(数秒かかる)。
@@ -125,6 +126,7 @@ ${updated:-  - なし}
   どちらでもなければ書かない。[recap] 行は答えとは別に質問者の画面に出るので、答えの本文では繰り返さない
 - 設計者の写し($persona_dir)が更新されていれば、答える前に $persona_dir/CLAUDE.md を読み直し、そちらを規則とする。
   規則に出てくる <ホーム>/.claude/ (絶対パスでも ~/.claude/ でも) は $persona_dir に読み替える
+- 更新の中に taught.md（設計者が Ghost に教えた答え）があれば、答える前に $persona_dir/taught.md も読み直す
 </ghost_ask_context>
 
 EOF
@@ -142,6 +144,9 @@ system_prompt="$(cat <<EOF
 $(cat "$persona_dir/CLAUDE.md")
 EOF
 )"
+if [ -r "$persona_dir/taught.md" ]; then
+  system_prompt+=$'\n\n'"$(cat "$persona_dir/taught.md")"
+fi
 
 cd "$target_dir"
 echo "$BASENAME: asker=$asker_name target=$target_dir model=$model ${session_args[*]}" >&2
