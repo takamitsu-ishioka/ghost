@@ -1,6 +1,6 @@
 """The public Ghost with two tools that only read (search_shelf, read_shelf). Called only by ghost_shelf_answer.sh.
 What it says of itself, and the prices, are taken from ghost_public_answer.py beside this file."""
-import ast, datetime, json, os, re, sys
+import ast, datetime, json, os, re, sys, time
 
 constitution_path, material_dir, shelf_path, model, env_path, pylib, conv_dir, conv_id, asker_name = sys.argv[1:10]
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -9,8 +9,11 @@ import anthropic  # noqa: E402
 import ghost_shelf as shelf  # noqa: E402
 
 MOST = 6             # times it may look, for one question
+MOST_USD = 0.30     # after this much for one question it may not look any more, and has to answer
+MOST_SECONDS = 150  # the entrance waits 180 seconds, and would then not hear what it has cost
 MAX_ANSWER_TOKENS = 8000
 MAX_HISTORY_TURNS = 10
+MAX_HISTORY_CHARS = 12_000
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
 
@@ -48,7 +51,13 @@ def history(path):
                 turns.append((r["question"], r["answer"]))
             except (ValueError, KeyError):
                 continue
-    return turns[-MAX_HISTORY_TURNS:]
+    kept, room = [], MAX_HISTORY_CHARS
+    for q, a in reversed(turns[-MAX_HISTORY_TURNS:]):  # the newest first; a long talk must not make every further question dear
+        room -= len(q) + len(a)
+        if room < 0:
+            break
+        kept.insert(0, (q, a))
+    return kept
 
 
 def main():
@@ -67,14 +76,21 @@ def main():
         messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
     messages.append({"role": "user", "content": question if before else f"<asker_name>{asker_name}</asker_name>\n\n{question}"})
 
-    client = anthropic.Anthropic(api_key=read_key(), timeout=120.0)
+    client = anthropic.Anthropic(api_key=read_key(), max_retries=1)
+    end = time.monotonic() + MOST_SECONDS
     used, looked, total = 0, [], {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
-    usd, models, answer, code = 0.0, [], None, 0
-    for turn in range(MOST + 2):  # each turn looks at least once, so this always ends
+    usd, models, answer, code, enough = 0.0, [], None, 0, 0  # enough: 1 = told to answer now, 2 = asked to look all the same
+    for turn in range(MOST + 3):  # each turn looks at least once, so this always ends
+        left = end - time.monotonic()
+        if left < 10:
+            err("out of time")
+            code = 5
+            break
         try:
             answer = client.beta.messages.create(
                 model=model, max_tokens=MAX_ANSWER_TOKENS, system=system, messages=messages, tools=shelf.TOOLS,
-                tool_choice={"type": "none"} if used >= MOST else {"type": "auto"},
+                tool_choice={"type": "none"} if enough > 1 else {"type": "auto"},  # a change here makes all that was read be paid for again, so only at the last
+                timeout=min(75.0, left / 2),  # once more after a failure, and still in time
                 cache_control={"type": "ephemeral"},  # what it has just read is not paid for in full again on the next turn
                 output_config={"effort": "medium"}, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
         except anthropic.BadRequestError as e:
@@ -102,17 +118,21 @@ def main():
         if answer.stop_reason != "tool_use":
             break
         messages.append({"role": "assistant", "content": answer.content})  # as it came, thinking too
+        stop = enough > 0 or usd > MOST_USD or end - time.monotonic() < 60
         results = []
         for b in answer.content:
             if b.type != "tool_use":
                 continue
-            if used >= MOST:
+            if stop or used >= MOST:
                 text, bad = "調べる回数の上限です。ここまでに読んだ物で答えてください。", True
             else:
                 used += 1
                 looked.append(f"{b.name} {json.dumps(b.input, ensure_ascii=False)}")
                 text, bad = shelf.use(shelf_path, b.name, b.input)
             results.append({"type": "tool_result", "tool_use_id": b.id, "content": text, "is_error": bad})
+        if stop or used >= MOST:
+            enough += 1
+            results.append({"type": "text", "text": "調べるのはここまでです。もう道具を使わず、ここまでに読んだ物で答えてください。"})
         messages.append({"role": "user", "content": results})
 
     for line in looked:

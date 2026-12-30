@@ -44,7 +44,7 @@ def run(name, script, question="なぜ作ったの"):
 
 
 def results(sent):
-    return [b["content"] for m in sent[-1]["messages"] if m["role"] == "user" and isinstance(m["content"], list) for b in m["content"]]
+    return [b["content"] for m in sent[-1]["messages"] if m["role"] == "user" and isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_result"]
 
 
 def is_(what, got, want=True):
@@ -64,12 +64,15 @@ is_("what was sent before is sent again unchanged, thinking too", s[2]["messages
 is_("what it looked at and what it cost are told", "looked=2 " in r.stderr and "cost_usd~0.0017" in r.stderr and "not-a-real-key" not in r.stderr + json.dumps(s))
 r, s = run("b", ["続き"], "ほかには？")
 is_("the next question brings the talk so far, in words only", [m["content"] for m in s[0]["messages"]][1:], ["答え", "ほかには？"])
+put("conv/ext-" + "9" * 16 + ".jsonl", "".join(json.dumps({"question": f"q{i}", "answer": "あ" * 5000}, ensure_ascii=False) + "\n" for i in range(9)))
+r, s = run("9", ["短く"])
+is_("a long talk is sent again only in part, the newest", [m["content"] for m in s[0]["messages"] if m["role"] == "user"][:-1], ["q7", "q8"])
 r, s = run("c", [[("read_shelf", {"id": i, "part": 1}) for i in ("../.env", t + "/.env", "/etc/passwd", "a/none")], "無い"])
 is_("nothing outside the shelf can be read", set(results(s)), {"その id の文書は、公開の棚にありません。"})
 r, s = run("d", [[("run", {"command": "ls"}), ("read_shelf", {"id": "a/old", "part": "1"}), ("read_shelf", {"id": "a/old", "part": 0}), ("search_shelf", {"words": " "})], "だめ"])
 is_("only the two things, asked for rightly", [x[:6] for x in results(s)], ["その道具か、", "その道具か、", "部分は 1 ", "言葉がありま"])
 r, s = run("e", [[("search_shelf", {"words": "ＬＬＩＮＴ"})] * 4])
-is_("it looks 6 times at most, then has to answer", (r.stdout, len(s), s[-1]["tool_choice"]["type"], sum("上限" in x for x in results(s)), "looked=6 " in r.stderr), ("answered at last\n", 3, "none", 2, True))
+is_("it looks 6 times at most, then has to answer", (r.stdout, len(s), s[-1]["tool_choice"]["type"], sum("上限" in x for x in results(s)), "looked=6 " in r.stderr), ("answered at last\n", 4, "none", 6, True))
 is_("wide and narrow letters are the same", "別の記事" in results(s)[0])
 r, s = run("f", [[("search_shelf", {"words": "作った"})], "broke"])
 is_("no money left: said so, and what was used is told", (r.returncode, r.stdout, "turns=1 looked=1" in r.stderr), (3, "", True))
