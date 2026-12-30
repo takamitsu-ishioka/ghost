@@ -76,14 +76,14 @@ def main():
     for q, a in before:
         messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
     now = datetime.datetime.now(JST)
-    today = f"<today>{now:%Y-%m-%d}（{'月火水木金土日'[now.weekday()]}）{now:%H:%M}</today>\n"  # beside the question, not in the system text: that would have to be paid for in full each time
+    today = f"<today>{now.year}年{now.month}月{now.day}日（{'月火水木金土日'[now.weekday()]}）{now.hour}時{now.minute}分</today>\n"  # beside the question, not in the system text: that would have to be paid for in full each time
     messages.append({"role": "user", "content": today + (question if before else f"<asker_name>{asker_name}</asker_name>\n\n{question}")})
 
     client = anthropic.Anthropic(api_key=read_key(), max_retries=1)
     end = time.monotonic() + MOST_SECONDS
     used, looked, total = 0, [], {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
-    usd, models, answer, code, enough = 0.0, [], None, 0, 0  # enough: 1 = told to answer now, 2 = asked to look all the same
-    for turn in range(MOST + 3):  # each turn looks at least once, so this always ends
+    usd, models, answer, code, enough, again = 0.0, [], None, 0, 0, False  # enough: 1 = told to answer now, 2 = asked to look all the same
+    for turn in range(MOST + 4):  # each turn looks at least once, so this always ends
         left = end - time.monotonic()
         if left < 10:
             err("out of time")
@@ -119,6 +119,10 @@ def main():
             total[k] += v
             usd += v * price[k] / 1_000_000
         if answer.stop_reason != "tool_use":
+            if not again and not any(b.type == "text" and b.text.strip() for b in answer.content):
+                again = True  # it sometimes ends without a word; asked once more, it answers (2026-12-31)
+                err(f"ended without a word (stop_reason={answer.stop_reason}): once more")
+                continue
             break
         messages.append({"role": "assistant", "content": answer.content})  # as it came, thinking too
         stop = enough > 0 or usd > MOST_USD or end - time.monotonic() < 60
