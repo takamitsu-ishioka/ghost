@@ -1,12 +1,12 @@
 """The Ghost with the shelf, with a make-believe API: what it may do, and where it stops. Costs nothing. Called by ghost_shelf_answer_test.sh. Argument: an empty directory."""
-import json, os, shutil, subprocess, sys
+import re, json, os, shutil, subprocess, sys
 
 t, here = sys.argv[1], os.path.dirname(os.path.abspath(__file__))
 server = os.path.join(t, "bin")  # copies, beside a stand-in for the public program
 for d in ("_pylib/anthropic", "m", "conv", "bin", "persona/llint_bin"):
     os.makedirs(os.path.join(t, d))
 put = lambda n, s: open(os.path.join(t, n), "w", encoding="utf-8").write(s)
-for n in ("ghost_shelf.py", "ghost_shelf_answer.py", "ghost_shelf_answer.sh", "ghost_shelf_rules.md"):
+for n in ("ghost_shelf.py", "ghost_shelf_answer.py", "ghost_shelf_answer.sh", "ghost_shelf_rules.md", "ghost_precedents.md"):
     shutil.copy(os.path.join(here, "..", "bin", n), server)
 put("persona/llint_issue.json", "{}"); put("persona/llint_bin/llint_cache_check.sh", "#!/bin/sh\n[ ! -e \"$1/broken\" ]\n"); os.chmod(t + "/persona/llint_bin/llint_cache_check.sh", 0o755)
 put("bin/ghost_public_answer.py", 'INSTRUCTIONS = "あなたは Ghost"\nPRICES = {"x": {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0}}\nraise SystemExit("must not run")\n')
@@ -63,7 +63,9 @@ is_("a long document is read part by part", part.endswith("終わりの言葉") 
 is_("what was sent before is sent again unchanged, thinking too", s[2]["messages"][:3] == s[1]["messages"] and s[1]["messages"][1]["content"][0]["type"] == "thinking")
 is_("what it looked at and what it cost are told", "looked=2 " in r.stderr and "cost_usd~0.0017" in r.stderr and "not-a-real-key" not in r.stderr + json.dumps(s))
 r, s = run("b", ["続き"], "ほかには？")
-is_("the next question brings the talk so far, in words only", [m["content"] for m in s[0]["messages"]][1:], ["答え", "ほかには？"])
+is_("the next question brings the talk so far, in words only", [re.sub(r"^<today>[^<]*</today>\n", "", m["content"]) for m in s[0]["messages"]][1:], ["答え", "ほかには？"])
+is_("it is told what day it is, beside the question", bool(re.fullmatch(r"<today>20\d\d-\d\d-\d\d（[月火水木金土日]）\d\d:\d\d</today>\nほかには？", s[0]["messages"][-1]["content"])), True)
+is_("it knows what it was once fooled by", "判例" in s[0]["system"][2]["text"], True)
 put("conv/ext-" + "9" * 16 + ".jsonl", "".join(json.dumps({"question": f"q{i}", "answer": "あ" * 5000}, ensure_ascii=False) + "\n" for i in range(9)))
 r, s = run("9", ["短く"])
 is_("a long talk is sent again only in part, the newest", [m["content"] for m in s[0]["messages"] if m["role"] == "user"][:-1], ["q7", "q8"])
