@@ -6,7 +6,7 @@ server = os.path.join(t, "bin")  # copies, beside a stand-in for the public prog
 for d in ("_pylib/anthropic", "m", "conv", "bin", "persona/llint_bin"):
     os.makedirs(os.path.join(t, d))
 put = lambda n, s: open(os.path.join(t, n), "w", encoding="utf-8").write(s)
-for n in ("ghost_shelf.py", "ghost_shelf_answer.py", "ghost_shelf_answer.sh", "ghost_shelf_rules.md", "ghost_precedents.md"):
+for n in ("ghost_language.py", "ghost_shelf.py", "ghost_shelf_answer.py", "ghost_shelf_answer.sh", "ghost_shelf_rules.md", "ghost_precedents.md"):
     shutil.copy(os.path.join(here, "..", "bin", n), server)
 put("persona/llint_issue.json", "{}"); put("persona/llint_bin/llint_cache_check.sh", "#!/bin/sh\n[ ! -e \"$1/broken\" ]\n"); os.chmod(t + "/persona/llint_bin/llint_cache_check.sh", 0o755)
 put("bin/ghost_public_answer.py", 'INSTRUCTIONS = "あなたは Ghost"\nPRICES = {"x": {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0}}\nraise SystemExit("must not run")\n')
@@ -87,6 +87,13 @@ is_("a refusal is not an answer, and is not kept", (r.returncode, r.stdout, os.p
 r, s = run("1", ["答え"])
 is_("the entrance finds the cost in its log", [l for l in r.stderr.splitlines() if "usage: input=" in l and "cost_usd~" in l] != [])
 is_("the rules for the public are given, nothing of the trial", "案内先" in json.dumps(s[0]["system"], ensure_ascii=False) and "ask_author" not in json.dumps(s[0]["system"]))
+def told(s):
+    last = s[0]["system"][-1]["text"]
+    return "other" if "does not write in Japanese" in last else "same" if "latest question" in last else ""
+got = []
+for who, q in (("3", "Is it free?"), ("3", "日本語でお願いします"), ("3", "OK?"), ("4", "这个免费吗？"), ("6", "無料ですか？")):
+    got.append(told(run(who, ["答え"], q)[1]))
+is_("the language: not Japanese; Japanese; a talk that changes; Chinese; Japanese", got, ["other", "", "same", "same", ""])
 put("persona/broken", "")
 r, s = run("2", ["答え"])
 is_("a constitution that does not pass LLint: no answer, no cost", (r.returncode, r.stdout, len(s)), (4, "", 0))

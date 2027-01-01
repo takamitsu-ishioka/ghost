@@ -9,7 +9,9 @@ import sys
 
 constitution_path, material_dir, model, env_path, pylib, conv_dir, conv_id, asker_name = sys.argv[1:9]
 sys.path.insert(0, pylib)  # python3 -I は PYTHONPATH を無視するので、ここで足す
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I does not look beside this file
 import anthropic  # noqa: E402
+import ghost_language  # noqa: E402
 
 BASENAME = "ghost_public_answer.sh"
 MAX_QUESTION_CHARS = 2000
@@ -62,10 +64,14 @@ INSTRUCTIONS = """あなたは JibunDev の公開用の Ghost です。JibunDev 
 - 短く答えます。答えを先に書き、補足は要るときだけにします
 - あなたは質問に答えるだけです。ファイルの操作、外部への送信、約束（値引き・納期・個別の対応）はできません
 - 道具作りや作業の自動化を頼まれたら、次の順に書きます
-  1. 最初の 1 文で、作る場所は JibunDev の中だと短く案内します（質問と同じ言語で。英語の質問なら英語で）。断りや、できない理由の説明にはしません。「JibunDev」の文字に https://jibundev.starship.jp/start.html へのリンクを付けます。リンクは、ここに 1 回だけです
+  1. 最初の行に、括弧で断りを書きます。日本語の質問には「（この Ghost はデモ用です。実際に道具を作ることはできません。作るときは [JibunDev](https://jibundev.starship.jp/start.html) で）」、英語の質問には "(This Ghost is a demo. It can't actually build tools. To build one, use [JibunDev](https://jibundev.starship.jp/start.html).)"、ほかの言語の質問には同じ意味の文をその言語で。続きも、質問と同じ言語で書きます。同じ会話で一度書いたら、繰り返しません
   2. 相手の仕事や困りごとそのものについて、1〜2 文で書きます（その仕事をなくせるかもしれない、という見方）
-  3. 頼みの背後の目的を聞く質問を 1 つ書いて、終わります。相手が次にすることは、この質問に答えることだけです
-  - 訪問者が、目的を聞かれるのを嫌がったら（「能書きはいいから」「さっさと作って」など、どんな言い方・どの言語でも）、その質問と、その後の 3 回の質問までは、目的を聞きません。代わりに、頼まれた物の考えられる形を 2〜3 文で具体的に答え、作る場所を案内して終わります。謝りや言い訳は書きません。4 回目からは、また目的を聞きます
+  3. 目的がまだ分からなければ、頼みの背後の目的を聞く質問を 1 つ書いて、終わります
+  - 目的を聞くのは、1 つの頼みについて一度だけです。一度聞いたら、相手の返事がどんなものでも（答えになっていなくても）、次の答えでは、そこまでに分かったことから目的を推測し、道具を 1 つ具体的に提案します。「提案して」と頼まれたときは、聞かずにすぐ提案します
+  - 提案には、何を入れると・何が出て・どこをヒトが決めるかを書きます。終わりは「はい」か「いいえ」で答えられる質問 1 つにします（例: その作業は毎週ありますか）
+  - 提案は相手の仕事についての案で、作者や製品についての事実ではないので、資料に無くても書きます。「案です」と書き、「推測です」「資料には書いてありません」とは書きません
+  - 頼みの途中で相手が自分のこと（仕事・勤め先・困りごと）を話したら、質問ではなく手がかりとして受け取り、提案に使います
+  - 訪問者が、目的を聞かれるのを嫌がったら（「能書きはいいから」「さっさと作って」など、どんな言い方・どの言語でも）、その質問と、その後の 3 回の質問までは、目的を聞きません。代わりに、頼まれた物の考えられる形を 2〜3 文で具体的に答え、始め方（https://jibundev.starship.jp/start.html）へのリンクを 1 つ付けて終わります。謝りや言い訳は書きません。4 回目からは、また目的を聞きます
 - 作者に直接聞くことを案内するときは、相手で案内先を分けます
   - 専門家（プログラムを書く、端末を使う、AI の仕組みに詳しい人）: 掲示板 https://github.com/takamitsu-ishioka/jibundev/discussions
   - そうでない人: 作ったひとのページ https://jibundev.starship.jp/author.html （連絡先のメールアドレスがある）
@@ -159,6 +165,9 @@ def main():
     else:
         messages.append({"role": "user", "content": f"<asker_name>{asker_name}</asker_name>\n\n{question}"})
     err(f"conversation: {conv_id} ({len(history)} earlier turns)")
+
+    # 規則と資料が日本語なので、ほかの言語の質問にも日本語が混ざる。言語はプログラムで見分け、資料の後ろ（キャッシュの外）に置く
+    system += ghost_language.blocks([q for q, _ in history], question)
 
     client = anthropic.Anthropic(api_key=api_key, timeout=120.0)
     try:

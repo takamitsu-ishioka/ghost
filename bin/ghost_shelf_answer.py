@@ -6,6 +6,7 @@ constitution_path, material_dir, shelf_path, model, env_path, pylib, conv_dir, c
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, pylib]
 import anthropic  # noqa: E402
+import ghost_language  # noqa: E402
 import ghost_shelf as shelf  # noqa: E402
 
 MOST = 6             # times it may look, for one question
@@ -75,6 +76,7 @@ def main():
     messages, before = [], history(path)
     for q, a in before:
         messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+    system += ghost_language.blocks([q for q, _ in before], question)
     now = datetime.datetime.now(JST)
     today = f"<today>{now.year}年{now.month}月{now.day}日（{'月火水木金土日'[now.weekday()]}）{now.hour}時{now.minute}分</today>\n"  # beside the question, not in the system text: that would have to be paid for in full each time
     messages.append({"role": "user", "content": today + (question if before else f"<asker_name>{asker_name}</asker_name>\n\n{question}")})
